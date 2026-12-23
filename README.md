@@ -62,3 +62,7 @@ build.cmd
 - `Tables.cs`：DataTable 构建、CSV 与 HTML 报告导出
 - `SelfTest.cs`：自检逻辑
 - `app.manifest`：要求管理员权限、DPI 感知
+
+## 发布
+
+推送 `v*` 标签（如 `v1.0.0`）后，GitHub Actions（`.github/workflows/release.yml`）会在 `windows-latest` 上调用 `build.cmd` 编译，并自动创建 Release，上传 `PCUsageCheck.exe` 与 `SHA256SUMS.txt`。也可以在 Actions 页面手动运行 Release 工作流并填写标签。

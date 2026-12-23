@@ -1,0 +1,91 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Resolve release tag
+        id: version
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = if ($env:EVENT_NAME -eq 'workflow_dispatch') { $env:INPUT_TAG.Trim() } else { $env:REF_NAME }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?$') {
+            Write-Error "Invalid release tag: '$tag'"
+            exit 1
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Release tag: $tag"
+
+      - name: Build PCUsageCheck.exe
+        shell: pwsh
+        run: |
+          cmd /c build.cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath ./PCUsageCheck.exe)) {
+            Write-Error 'PCUsageCheck.exe was not produced'
+            exit 1
+          }
+          $exe = Get-Item -LiteralPath ./PCUsageCheck.exe
+          if ($exe.Length -lt 16KB) {
+            Write-Error "PCUsageCheck.exe looks too small: $($exe.Length) bytes"
+            exit 1
+          }
+          Write-Host "Built PCUsageCheck.exe ($($exe.Length) bytes)"
+          New-Item -ItemType Directory -Force -Path ./release | Out-Null
+          Copy-Item -LiteralPath ./PCUsageCheck.exe -Destination ./release/PCUsageCheck.exe
+          $hash = (Get-FileHash -LiteralPath ./release/PCUsageCheck.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  PCUsageCheck.exe" | Out-File -FilePath ./release/SHA256SUMS.txt -Encoding ascii
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PCUsageCheck-${{ steps.version.outputs.tag }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.version.outputs.tag }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          gh release view $env:TAG --json tagName *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $env:TAG already exists; uploading assets with --clobber"
+            gh release upload $env:TAG ./release/PCUsageCheck.exe ./release/SHA256SUMS.txt --clobber
+          } else {
+            gh release create $env:TAG ./release/PCUsageCheck.exe ./release/SHA256SUMS.txt --target $env:TARGET_SHA --title "PCUsageCheck $env:TAG" --generate-notes
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release view $env:TAG --json url,assets
