@@ -62,7 +62,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path ./release | Out-Null
           Copy-Item -LiteralPath ./PCUsageCheck.exe -Destination ./release/PCUsageCheck.exe
           $hash = (Get-FileHash -LiteralPath ./release/PCUsageCheck.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  PCUsageCheck.exe" | Out-File -FilePath ./release/SHA256SUMS.txt -Encoding ascii
+          $sumFile = Join-Path (Get-Location) 'release/SHA256SUMS.txt'
+          [System.IO.File]::WriteAllText($sumFile, "$hash  PCUsageCheck.exe`n", [System.Text.Encoding]::ASCII)
+          Get-Content -LiteralPath $sumFile
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
